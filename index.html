@@ -22,14 +22,17 @@
 #intro{position:fixed;inset:0;z-index:999;background:#05070f;overflow:hidden;cursor:pointer;transition:opacity .5s ease,transform .6s cubic-bezier(.6,0,.9,.4)}
 #intro.out{opacity:0;transform:scale(1.35);pointer-events:none}
 #intro canvas{position:absolute;inset:0;width:100%;height:100%}
+#intro::before{content:'';position:absolute;left:50%;top:calc(50% - 40px);width:640px;height:640px;margin:-320px;background:radial-gradient(closest-side,rgba(60,90,255,.34),transparent);opacity:0;transition:opacity 1.8s}
+#intro.go::before{opacity:1}
+#intro:not(.go) .t *{animation-play-state:paused!important}
 #intro .t{position:absolute;left:0;right:0;top:calc(50% + 96px);text-align:center;direction:ltr;color:#fff}
 #intro h1{margin:0;font:900 clamp(22px,7.4vw,42px)/1.2 Orbitron,system-ui,sans-serif;white-space:nowrap}
-#intro h1 span{display:inline-block;white-space:pre;opacity:0;animation:nxl .6s cubic-bezier(.2,.9,.2,1) forwards}
-@keyframes nxl{from{opacity:0;transform:translateY(26px) scale(2.2);filter:blur(10px);color:#00e5ff}to{opacity:1;transform:none;filter:none}}
-#intro i{display:block;height:2px;width:0;margin:12px auto;background:linear-gradient(90deg,transparent,#00e5ff,#7b4dff,transparent);animation:nxw .7s 2.35s ease-out forwards}
-@keyframes nxw{to{width:min(300px,76vw)}}
-#intro p{margin:0;direction:rtl;font:700 15px/1.9 Cairo,system-ui,sans-serif;color:#9fb0d0;opacity:0;animation:nxf .6s 2.55s forwards}
-#intro p+p{font-size:12px;color:#00e5ff;animation-delay:2.8s}
+#intro h1 span{display:inline-block;white-space:pre;opacity:0;animation:nxl .8s cubic-bezier(.2,.9,.2,1) forwards}
+@keyframes nxl{from{opacity:0;transform:translate3d(0,26px,0) scale(1.9)}to{opacity:1;transform:none}}
+#intro i{display:block;height:2px;width:min(300px,76vw);transform:scaleX(0);margin:12px auto;background:linear-gradient(90deg,transparent,#00e5ff,#7b4dff,transparent);animation:nxw .9s 3.15s ease-out forwards}
+@keyframes nxw{to{transform:scaleX(1)}}
+#intro p{margin:0;direction:rtl;font:700 15px/1.9 Cairo,system-ui,sans-serif;color:#9fb0d0;opacity:0;animation:nxf .8s 3.45s forwards}
+#intro p+p{font-size:12px;color:#00e5ff;animation-delay:3.75s}
 @keyframes nxf{to{opacity:1}}
 </style>
 <canvas></canvas>
@@ -41,9 +44,9 @@
   let raf = 0, done = false;
   const end = () => { if (done) return; done = true; box.classList.add('out'); setTimeout(() => { cancelAnimationFrame(raf); box.remove(); }, 650); };
   box.addEventListener('click', end);
-  setTimeout(end, 4300);
-  [...'NEURAX STUDIO'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; s.style.animationDelay = 1.75 + i * .05 + 's'; box.querySelector('h1').appendChild(s); });
-  const cv = box.querySelector('canvas'), g = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2);
+  setTimeout(end, 12000);   // احتياطي لو الرسم وقف
+  [...'NEURAX STUDIO'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; s.style.animationDelay = 2.35 + i * .065 + 's'; box.querySelector('h1').appendChild(s); });
+  const cv = box.querySelector('canvas'), g = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 1.5);
   const W = innerWidth, H = innerHeight, S = Math.min(168, W * .46), ox = (W - S) / 2, oy = H / 2 - S / 2 - 40;
   cv.width = W * dpr; cv.height = H * dpr;
   /* علامة NX متجهة: هي نفسها «بعد»، ومربعاتها هي «قبل» */
@@ -63,15 +66,17 @@
     const a = Math.random() * 6.283, r = Math.max(W, H) * (.4 + Math.random() * .6);
     cells.push({ x, y, sx: W / 2 + Math.cos(a) * r, sy: H / 2 + Math.sin(a) * r, d: Math.random() * .45, c: `rgb(${data[k]},${data[k+1]},${data[k+2]})` });
   }
-  const stars = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, r: Math.random(), v: .25 + Math.random() }));
+  const stars = Array.from({ length: 45 }, () => ({ a: Math.random() * 6.283, r: Math.random(), v: .25 + Math.random() }));
   const ease = t => t >= 1 ? 1 : t <= 0 ? 0 : 1 - Math.pow(2, -10 * t);
-  const t0 = performance.now();
+  /* التوهج بيترسم مرة واحدة: shadowBlur في كل فريم هو اللي كان بيقطّع */
+  const sprite = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w * dpr; c.height = h * dpr; const x = c.getContext('2d'); x.scale(dpr, dpr); draw(x); return c; };
+  const P = 40, glowed = sprite(S + P * 2, S + P * 2, x => { x.shadowColor = '#3fc8ff'; x.shadowBlur = 30 * dpr; x.drawImage(mark, P, P, S, S); });
+  const beam = sprite(S + 68 + P * 2, P * 2, x => { x.shadowColor = '#00e5ff'; x.shadowBlur = 22 * dpr; x.fillStyle = '#fff'; x.fillRect(P, P - 1.5, S + 68, 3); });
+  let clock = 0, last = 0;
   const frame = now => {
-    const t = (now - t0) / 1000, cx = W / 2, cy = oy + S / 2;
+    clock += last ? Math.min((now - last) / 1000, 1 / 30) : 0; last = now;   // لو فريم اتأخر الحركة ماتنطّش
+    const t = clock / 1.35, cx = W / 2, cy = oy + S / 2;
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const glow = g.createRadialGradient(cx, cy, 0, cx, cy, S * 1.9);
-    glow.addColorStop(0, `rgba(60,90,255,${.34 * ease(t / 1.6)})`); glow.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = glow; g.fillRect(0, 0, W, H);
     g.lineWidth = 1.2;
     for (const s of stars) {   // خيوط ضوء خارجة من المركز
       const r = ((s.r + t * s.v * .35) % 1), R = r * Math.max(W, H) * .8, len = 6 + r * 40 * (t < 1.2 ? 2 : 1);
@@ -86,17 +91,21 @@
       g.fillStyle = c.c; g.fillRect(c.sx + (ox + c.x * cs - c.sx) * p, c.sy + (oy + c.y * cs - c.sy) * p, z - .7, z - .7);
     }
     g.restore();
-    if (scan) { g.save(); g.beginPath(); g.rect(0, 0, W, scan < 1 ? line : H); g.clip(); g.shadowColor = '#3fc8ff'; g.shadowBlur = 30; g.drawImage(mark, ox, oy, S, S); g.restore(); }
-    if (scan > 0 && scan < 1) { g.fillStyle = '#fff'; g.shadowColor = '#00e5ff'; g.shadowBlur = 22; g.fillRect(ox - 34, line - 1.5, S + 68, 3); g.shadowBlur = 0; }
+    if (scan) { g.save(); g.beginPath(); g.rect(0, 0, W, scan < 1 ? line : H); g.clip(); g.drawImage(glowed, ox - P, oy - P, S + P * 2, S + P * 2); g.restore(); }
+    if (scan > 0 && scan < 1) { g.drawImage(beam, ox - 34 - P, line - P, S + 68 + P * 2, P * 2); }
     const w = (t - 1.9) / .9;
     if (w > 0 && w < 1) for (const k of [1, .72]) {
       g.strokeStyle = `rgba(0,229,255,${(1 - w) * .8})`; g.lineWidth = 3 * (1 - w) + .5;
       g.beginPath(); g.arc(cx, cy, S * .6 + ease(w) * S * 1.7 * k, 0, 6.283); g.stroke();
     }
+    if (t > 3.7) end();
     raf = requestAnimationFrame(frame);
   };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { g.scale(dpr, dpr); g.drawImage(mark, ox, oy, S, S); setTimeout(end, 1200); }
-  else raf = requestAnimationFrame(frame);
+  else {   // نستنى البرنامج يخلص تحميل الأول، علشان مايزاحمش الحركة
+    const start = () => setTimeout(() => { box.classList.add('go'); raf = requestAnimationFrame(frame); }, 300);
+    document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();
+  }
 })();
 </script>
 <div id="app">
