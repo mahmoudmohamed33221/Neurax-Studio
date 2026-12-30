@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0e1a">
+<meta name="description" content="رفع دقة وتعديل الصور على جهازك، من غير ما الصورة تترفع في أي مكان">
+<title>NEURAX STUDIO</title>
+<!-- web -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!-- /web -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Orbitron:wght@600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="intro" role="presentation">
+<style>
+#intro{position:fixed;inset:0;z-index:999;background:#05070f;overflow:hidden;cursor:pointer;transition:opacity .5s ease,transform .6s cubic-bezier(.6,0,.9,.4)}
+#intro.out{opacity:0;transform:scale(1.35);pointer-events:none}
+#intro canvas{position:absolute;inset:0;width:100%;height:100%}
+#intro .t{position:absolute;left:0;right:0;top:calc(50% + 96px);text-align:center;direction:ltr;color:#fff}
+#intro h1{margin:0;font:900 clamp(22px,7.4vw,42px)/1.2 Orbitron,system-ui,sans-serif;white-space:nowrap}
+#intro h1 span{display:inline-block;white-space:pre;opacity:0;animation:nxl .6s cubic-bezier(.2,.9,.2,1) forwards}
+@keyframes nxl{from{opacity:0;transform:translateY(26px) scale(2.2);filter:blur(10px);color:#00e5ff}to{opacity:1;transform:none;filter:none}}
+#intro i{display:block;height:2px;width:0;margin:12px auto;background:linear-gradient(90deg,transparent,#00e5ff,#7b4dff,transparent);animation:nxw .7s 2.35s ease-out forwards}
+@keyframes nxw{to{width:min(300px,76vw)}}
+#intro p{margin:0;direction:rtl;font:700 15px/1.9 Cairo,system-ui,sans-serif;color:#9fb0d0;opacity:0;animation:nxf .6s 2.55s forwards}
+#intro p+p{font-size:12px;color:#00e5ff;animation-delay:2.8s}
+@keyframes nxf{to{opacity:1}}
+</style>
+<canvas></canvas>
+<div class="t"><h1></h1><i></i><p>رفع دقة وتعديل الصور</p><p>المبرمج محمود جابر</p></div>
+</div>
+<script>
+(() => {
+  const box = document.getElementById('intro');
+  let raf = 0, done = false;
+  const end = () => { if (done) return; done = true; box.classList.add('out'); setTimeout(() => { cancelAnimationFrame(raf); box.remove(); }, 650); };
+  box.addEventListener('click', end);
+  setTimeout(end, 4300);
+  [...'NEURAX STUDIO'].forEach((ch, i) => { const s = document.createElement('span'); s.textContent = ch; s.style.animationDelay = 1.75 + i * .05 + 's'; box.querySelector('h1').appendChild(s); });
+  const cv = box.querySelector('canvas'), g = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2);
+  const W = innerWidth, H = innerHeight, S = Math.min(168, W * .46), ox = (W - S) / 2, oy = H / 2 - S / 2 - 40;
+  cv.width = W * dpr; cv.height = H * dpr;
+  /* علامة NX متجهة: هي نفسها «بعد»، ومربعاتها هي «قبل» */
+  const mark = document.createElement('canvas'), M = 512; mark.width = mark.height = M;
+  const m = mark.getContext('2d'), gr = m.createLinearGradient(0, 0, M, M);
+  gr.addColorStop(0, '#00e5ff'); gr.addColorStop(1, '#7b4dff'); m.fillStyle = gr;
+  m.beginPath(); [[118,0],[512,0],[512,394],[394,512],[0,512],[0,118]].forEach((p, i) => i ? m.lineTo(...p) : m.moveTo(...p)); m.fill();
+  m.fillStyle = '#fff';
+  const poly = (x, pts) => { m.beginPath(); pts.forEach((p, i) => i ? m.lineTo(x + p[0], 157 + p[1]) : m.moveTo(x + p[0], 157 + p[1])); m.fill(); };
+  [[[0,0],[45,0],[45,197],[0,197]], [[123,0],[168,0],[168,197],[123,197]], [[0,0],[56,0],[168,197],[112,197]]].forEach(p => poly(61, p));
+  [[[0,0],[56,0],[184,197],[128,197]], [[128,0],[184,0],[56,197],[0,197]]].forEach(p => poly(267, p));
+  const N = 22, small = document.createElement('canvas'); small.width = small.height = N;
+  const sc = small.getContext('2d'); sc.drawImage(mark, 0, 0, N, N);
+  const data = sc.getImageData(0, 0, N, N).data, cells = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const k = (y * N + x) * 4; if (data[k + 3] < 60) continue;
+    const a = Math.random() * 6.283, r = Math.max(W, H) * (.4 + Math.random() * .6);
+    cells.push({ x, y, sx: W / 2 + Math.cos(a) * r, sy: H / 2 + Math.sin(a) * r, d: Math.random() * .45, c: `rgb(${data[k]},${data[k+1]},${data[k+2]})` });
+  }
+  const stars = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, r: Math.random(), v: .25 + Math.random() }));
+  const ease = t => t >= 1 ? 1 : t <= 0 ? 0 : 1 - Math.pow(2, -10 * t);
+  const t0 = performance.now();
+  const frame = now => {
+    const t = (now - t0) / 1000, cx = W / 2, cy = oy + S / 2;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const glow = g.createRadialGradient(cx, cy, 0, cx, cy, S * 1.9);
+    glow.addColorStop(0, `rgba(60,90,255,${.34 * ease(t / 1.6)})`); glow.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    g.lineWidth = 1.2;
+    for (const s of stars) {   // خيوط ضوء خارجة من المركز
+      const r = ((s.r + t * s.v * .35) % 1), R = r * Math.max(W, H) * .8, len = 6 + r * 40 * (t < 1.2 ? 2 : 1);
+      g.strokeStyle = `rgba(110,200,255,${r * .45})`; g.beginPath();
+      g.moveTo(cx + Math.cos(s.a) * R, cy + Math.sin(s.a) * R); g.lineTo(cx + Math.cos(s.a) * (R + len), cy + Math.sin(s.a) * (R + len)); g.stroke();
+    }
+    const scan = Math.max(0, Math.min(1, (t - 1.25) / .65)), line = oy - 8 + (S + 16) * scan, cs = S / N;
+    g.save(); g.beginPath(); g.rect(0, scan ? line : 0, W, H); g.clip();
+    for (const c of cells) {
+      const p = ease((t - c.d) / .85); if (t < c.d) continue;
+      const z = cs * (1 + (1 - p) * 1.6);
+      g.fillStyle = c.c; g.fillRect(c.sx + (ox + c.x * cs - c.sx) * p, c.sy + (oy + c.y * cs - c.sy) * p, z - .7, z - .7);
+    }
+    g.restore();
+    if (scan) { g.save(); g.beginPath(); g.rect(0, 0, W, scan < 1 ? line : H); g.clip(); g.shadowColor = '#3fc8ff'; g.shadowBlur = 30; g.drawImage(mark, ox, oy, S, S); g.restore(); }
+    if (scan > 0 && scan < 1) { g.fillStyle = '#fff'; g.shadowColor = '#00e5ff'; g.shadowBlur = 22; g.fillRect(ox - 34, line - 1.5, S + 68, 3); g.shadowBlur = 0; }
+    const w = (t - 1.9) / .9;
+    if (w > 0 && w < 1) for (const k of [1, .72]) {
+      g.strokeStyle = `rgba(0,229,255,${(1 - w) * .8})`; g.lineWidth = 3 * (1 - w) + .5;
+      g.beginPath(); g.arc(cx, cy, S * .6 + ease(w) * S * 1.7 * k, 0, 6.283); g.stroke();
+    }
+    raf = requestAnimationFrame(frame);
+  };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { g.scale(dpr, dpr); g.drawImage(mark, ox, oy, S, S); setTimeout(end, 1200); }
+  else raf = requestAnimationFrame(frame);
+})();
+</script>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <div class="mark">NX</div>
+      <div class="brand-name" dir="ltr">NEURAX STUDIO<small dir="rtl">رفع دقة وتعديل صور</small></div>
+    </div>
+    <div class="acts">
+      <button class="ico" id="undoBtn" data-i="undo" title="تراجع" aria-label="تراجع"></button>
+      <button class="ico" id="redoBtn" data-i="redo" title="إعادة" aria-label="إعادة"></button>
+      <button class="ico" id="openBtn" data-i="open" title="فتح صورة" aria-label="فتح صورة"></button>
+      <button class="key primary" id="exportBtn">تصدير</button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <canvas id="view" aria-label="معاينة الصورة"></canvas>
+    <div class="hud hud-tools">
+      <button class="ico" id="splitBtn" data-i="split" title="مقارنة قبل وبعد" aria-label="مقارنة قبل وبعد"></button>
+      <button class="ico" id="holdBtn" data-i="eye" title="اضغط باستمرار تشوف الأصل" aria-label="اضغط باستمرار تشوف الأصل"></button>
+      <button class="ico" id="pickBtn" data-i="pick" title="فاحص البكسل" aria-label="فاحص البكسل"></button>
+      <button class="ico" id="gridBtn" data-i="grid" title="شبكة البكسلات" aria-label="شبكة البكسلات"></button>
+    </div>
+    <div class="outchip" id="outChip" hidden></div>
+    <div class="inspector" id="inspector" hidden></div>
+    <div class="modebar" id="modebar" hidden></div>
+    <div class="hud hud-zoom">
+      <button class="ico" id="zoomOut" data-i="minus" aria-label="تصغير"></button>
+      <span class="zoomval" id="zoomVal">100%</span>
+      <button class="ico" id="zoomIn" data-i="plus" aria-label="تكبير"></button>
+      <button class="ico" id="zoomFit" data-i="fit" title="الصورة كلها" aria-label="الصورة كلها"></button>
+      <button class="ico" id="zoomOne" title="الحجم الحقيقي" style="font:800 11px var(--num)">1:1</button>
+    </div>
+    <div class="aibar" id="aiBar" hidden></div>
+    <div class="toast" id="toast" role="status" hidden></div>
+    <div class="busy" id="busy" hidden></div>
+    <div class="empty" id="empty">
+      <div class="lens"><span>NX</span></div>
+      <h1>افتح صورة وابدأ</h1>
+      <p>قرّب لحد البكسل، عدّل وشوف النتيجة قدامك، وصدّر بأي مقاس. كل المعالجة على جهازك والصورة مابتترفعش في أي مكان.</p>
+      <button class="key primary" id="emptyOpen" style="min-height:44px;padding:8px 26px;font-size:14px">اختار صورة</button>
+    </div>
+  </main>
+
+  <section class="panel" id="panel">
+    <div class="panel-head">
+      <h2 id="panelTitle"></h2>
+      <button class="link" id="autoBtn">تحسين تلقائي</button>
+      <button class="link" id="resetTabBtn">صفّر القسم</button>
+      <button class="link" id="resetAllBtn">صفّر الكل</button>
+      <button class="ico" id="panelToggle" data-i="chevron" aria-label="إخفاء اللوحة" style="height:28px"></button>
+    </div>
+    <div class="panel-body" id="panelBody"></div>
+  </section>
+
+  <nav class="dock" id="dock" aria-label="الأقسام"></nav>
+  <footer>© <b>المبرمج محمود جابر</b> — جميع الحقوق محفوظة لـ NEURAX STUDIO</footer>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" hidden>
+<div class="veil" id="exportVeil" hidden></div>
+<div class="veil progress" id="progVeil" hidden></div>
+
+<script src="engine.js"></script>
+<script src="sr.js"></script>
+<script src="app.js"></script>
+<!-- web -->
+<script>
+// يفتح ويشتغل من غير نت (على https أو localhost بس)
+if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+</script>
+<!-- /web -->
+</body>
+</html>
