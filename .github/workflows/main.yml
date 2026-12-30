@@ -1,0 +1,209 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KEY_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check signing key
+        run: |
+          if [ -z "$KEY_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::Add the secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD"; exit 1
+          fi
+      - name: Write Android project
+        run: |
+          mkdir -p app/assets app/src app/res/mipmap-xxxhdpi
+          cp index.html *.css *.js *.svg *.png *.webmanifest *.bin app/assets/
+          cp icon-512.png app/res/mipmap-xxxhdpi/ic_launcher.png
+          cat > app/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.neurax.studio">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="NEURAX STUDIO" android:icon="@mipmap/ic_launcher"
+                android:largeHeap="true" android:hardwareAccelerated="true"
+                android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/MainActivity.java <<'EOF'
+          package com.neurax.studio;
+
+          import android.app.Activity;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.view.View;
+          import android.webkit.*;
+          import android.widget.Toast;
+          import java.io.*;
+          import java.util.HashMap;
+
+          public class MainActivity extends Activity {
+            static final String HOST = "app.neurax.local";
+            static final String HOOK = "(function(){if(window.__nx)return;window.__nx=1;"
+              + "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[download]');"
+              + "if(!a||a.href.indexOf('blob:')!==0)return;e.preventDefault();var name=a.download;"
+              + "fetch(a.href).then(function(r){return r.blob()}).then(async function(b){"
+              + "if(!NXSave.begin(name))return;for(var i=0;i<b.size;i+=393216){"
+              + "var u=await new Promise(function(ok,no){var f=new FileReader();f.onload=function(){ok(f.result)};f.onerror=no;f.readAsDataURL(b.slice(i,i+393216))});"
+              + "if(!NXSave.chunk(u.slice(u.indexOf(',')+1)))return}NXSave.end()}).catch(function(){NXSave.fail()})},true)})();";
+
+            WebView web;
+            ValueCallback<Uri[]> pick;
+
+            @Override protected void onCreate(Bundle state) {
+              super.onCreate(state);
+              getWindow().setStatusBarColor(0xFF05070F);
+              getWindow().setNavigationBarColor(0xFF05070F);
+              web = new WebView(this);
+              web.setBackgroundColor(0xFF05070F);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setSupportZoom(false);
+              s.setAllowFileAccess(false);
+              web.setHapticFeedbackEnabled(false);
+              web.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) { return true; }
+              });
+              web.addJavascriptInterface(new Saver(), "NXSave");
+              web.setWebViewClient(new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  return HOST.equals(r.getUrl().getHost()) ? asset(r.getUrl().getPath()) : null;
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  return !HOST.equals(r.getUrl().getHost());
+                }
+                @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(HOOK, null); }
+              });
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (pick != null) pick.onReceiveValue(null);
+                  pick = cb;
+                  Intent i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                  try { startActivityForResult(i, 1); } catch (Exception e) { pick = null; return false; }
+                  return true;
+                }
+              });
+              setContentView(web);
+              web.loadUrl("https://" + HOST + "/index.html");
+            }
+
+            WebResourceResponse asset(String path) {
+              String name = path == null || path.length() < 2 ? "index.html" : path.substring(1);
+              String mime = name.endsWith(".html") ? "text/html" : name.endsWith(".js") ? "text/javascript"
+                : name.endsWith(".css") ? "text/css" : name.endsWith(".png") ? "image/png"
+                : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".webmanifest") ? "application/manifest+json"
+                : "application/octet-stream";
+              HashMap<String, String> h = new HashMap<String, String>();
+              h.put("Cache-Control", "no-store");
+              try {
+                return new WebResourceResponse(mime, "utf-8", 200, "OK", h, getAssets().open(name));
+              } catch (IOException e) {
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
+              }
+            }
+
+            @Override protected void onActivityResult(int req, int res, Intent data) {
+              if (req == 1 && pick != null) {
+                pick.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                pick = null;
+              }
+            }
+
+            @Override public void onBackPressed() { }
+
+            void say(final String text) {
+              runOnUiThread(new Runnable() {
+                public void run() { Toast.makeText(MainActivity.this, text, Toast.LENGTH_LONG).show(); }
+              });
+            }
+
+            class Saver {
+              OutputStream out;
+              Uri uri;
+
+              @JavascriptInterface public boolean begin(String name) {
+                try {
+                  String n = name.toLowerCase();
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  v.put(MediaStore.MediaColumns.MIME_TYPE, n.endsWith(".jpg") ? "image/jpeg" : n.endsWith(".webp") ? "image/webp" : "image/png");
+                  v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/NEURAX");
+                  v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                  uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                  out = getContentResolver().openOutputStream(uri);
+                  return true;
+                } catch (Exception e) { fail(); return false; }
+              }
+
+              @JavascriptInterface public boolean chunk(String b64) {
+                try { out.write(Base64.decode(b64, Base64.DEFAULT)); return true; }
+                catch (Exception e) { fail(); return false; }
+              }
+
+              @JavascriptInterface public void end() {
+                try {
+                  out.close();
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                  getContentResolver().update(uri, v, null, null);
+                  uri = null;
+                  say("اتحفظت في المعرض: Pictures/NEURAX");
+                } catch (Exception e) { fail(); }
+              }
+
+              @JavascriptInterface public void fail() {
+                try { if (out != null) out.close(); } catch (Exception e) { }
+                try { if (uri != null) getContentResolver().delete(uri, null, null); } catch (Exception e) { }
+                uri = null;
+                say("الصورة ماتحفظتش");
+              }
+            }
+          }
+          EOF
+      - name: Build and sign
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)"
+          JAR="$ANDROID_HOME/platforms/$(ls $ANDROID_HOME/platforms | grep -E '^android-[0-9]+$' | sort -V | tail -1)/android.jar"
+          cd app
+          mkdir -p cls
+          "$BT/aapt2" compile --dir res -o res.zip
+          "$BT/aapt2" link -o base.apk -I "$JAR" --manifest AndroidManifest.xml -A assets -0 bin \
+            --min-sdk-version 29 --target-sdk-version 34 \
+            --version-code ${{ github.run_number }} --version-name 1.0.${{ github.run_number }} res.zip
+          javac -encoding utf-8 -source 8 -target 8 -classpath "$JAR" -d cls src/MainActivity.java
+          "$BT/d8" --release --min-api 29 --lib "$JAR" --output . $(find cls -name '*.class')
+          zip -q -j base.apk classes.dex
+          "$BT/zipalign" -f -p 4 base.apk aligned.apk
+          echo "$KEY_B64" | base64 -d > key.p12
+          "$BT/apksigner" sign --ks key.p12 --ks-pass env:KS_PASS --ks-key-alias neurax --out ../NEURAX-STUDIO.apk aligned.apk
+          rm key.p12
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" NEURAX-STUDIO.apk --title "NEURAX STUDIO 1.0.${{ github.run_number }}" --notes "APK"
